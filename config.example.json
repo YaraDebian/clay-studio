@@ -11,6 +11,14 @@
     "teamHandle": "@my-team"
   },
   "deployDashboardUrl": "https://example.com/deploys",
+  "deploy": {
+    "server": "My Deploy Connector",
+    "tool": "get_releases",
+    "service": "my-service",
+    "envs": [
+      "production"
+    ]
+  },
   "github": {
     "repo": "my-org/my-repo",
     "reviewTeam": "my-org/my-team"

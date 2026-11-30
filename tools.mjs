@@ -71,7 +71,7 @@ const TOOLS = [
   {
     name: "github_prs",
     description: "My open pull requests (with CI and review state), my merged pull requests still waiting for a production deploy, and pull requests waiting for my review.",
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: { type: "object", properties: { live: { type: "object", description: "Optional. The version that serves traffic in each environment, for example { production: \"release-production-20260102t0304\" }. A merged pull request then waits until every listed environment runs it.", additionalProperties: { type: "string" } } } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -225,26 +225,38 @@ async function latestProductionTag() {
 }
 
 // a merged PR is live once its merge commit is an ancestor of the newest production-* tag
-async function mergedAwaitingDeploy() {
+// a live version such as "release-demo-20261123t163533-48a4909" names the release tag "demo-20261123T1635Z" (hotfix tags add a suffix)
+async function tagOfVersion(version) {
+  const m = /^release-([a-z]+)-(\d{8})t(\d{4})\d{2}/i.exec(String(version || "")); if (!m) return null;
+  const refs = await gh(["api", `repos/${await ghRepo()}/git/matching-refs/tags/${m[1]}-${m[2]}T${m[3]}`, "--jq", "[.[].ref]"]).catch(() => []);
+  return refs.length ? refs.sort().at(-1).replace("refs/tags/", "") : null;
+}
+// `live`: { environment: version that serves traffic there }, read by the page from the deploy connector.
+// With it a piece waits until every environment really runs it; without it the newest production tag decides.
+async function mergedAwaitingDeploy(live) {
   const REPO = await ghRepo();
   const since = Date.now() - 7 * 86_400_000;
-  const [merged, tag] = await Promise.all([
+  const envs = Object.entries(live && typeof live === "object" ? live : {}).filter(([e, v]) => /^[a-z]+$/.test(e) && typeof v === "string").slice(0, 4);
+  const [merged, newest, liveTags] = await Promise.all([
     gh(["pr", "list", "-R", REPO, "--author", "@me", "--state", "merged", "--base", (await config()).github?.reviewBase || "main", "--limit", "15", "--json", "number,title,url,mergedAt,mergeCommit"]),
     latestProductionTag(),
+    Promise.all(envs.map(async ([env, v]) => [env, await tagOfVersion(v)])),
   ]);
+  const targets = liveTags.filter(([, t]) => t); if (!targets.length && newest) targets.push(["production", newest]);
   const recent = merged.filter((p) => p.mergedAt && new Date(p.mergedAt).getTime() >= since && p.mergeCommit?.oid);
   const out = await Promise.all(recent.map(async (p) => {
-    let deployed = null;
-    if (tag) {
+    const waitingFor = []; let unknown = false;
+    for (const [env, tag] of targets) {
       const status = await gh(["api", `repos/${REPO}/compare/${p.mergeCommit.oid}...${tag}`, "--jq", "{status: .status}"]).then((r) => r.status).catch(() => null);
-      deployed = status === "ahead" || status === "identical" ? true : status === "behind" || status === "diverged" ? false : null;
+      if (status === "behind" || status === "diverged") waitingFor.push(env); else if (status !== "ahead" && status !== "identical") unknown = true;
     }
-    return { number: p.number, title: p.title, url: p.url, mergedAt: p.mergedAt, deployed };
+    return { number: p.number, title: p.title, url: p.url, mergedAt: p.mergedAt, deployed: waitingFor.length ? false : unknown || !targets.length ? null : true, waitingFor };
   }));
-  return { tag, awaiting: out.filter((p) => p.deployed === false), unknown: out.filter((p) => p.deployed === null) };
+  const liveOf = Object.fromEntries(targets);
+  return { tag: liveOf.production || newest, live: liveOf, newest, awaiting: out.filter((p) => p.deployed === false), unknown: out.filter((p) => p.deployed === null) };
 }
 
-async function githubPrs() {
+async function githubPrs({ live } = {}) {
   const REPO = await ghRepo(); const REVIEW_TEAM = (await config()).github?.reviewTeam;
   const REVIEW_BASE = (await config()).github?.reviewBase || "main";   // skip stacked PRs that target another branch
   const [mine, toReview, merged] = await Promise.all([
@@ -254,7 +266,7 @@ async function githubPrs() {
     Promise.all([REVIEW_TEAM && `team-review-requested:${REVIEW_TEAM}`, "user-review-requested:@me"].filter(Boolean).map((q) =>
       gh(["search", "prs", q, "--state=open", "--base", REVIEW_BASE, "--limit", "15", "--json", "number,title,url,repository,author,updatedAt"]).catch(() => [])))
       .then((lists) => { const seen = new Set(); return lists.flat().filter((p) => !seen.has(p.url) && seen.add(p.url)).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)); }),
-    mergedAwaitingDeploy().catch(() => ({ tag: null, awaiting: [], unknown: [] })),
+    mergedAwaitingDeploy(live).catch(() => ({ tag: null, live: {}, newest: null, awaiting: [], unknown: [] })),
   ]);
   return {
     mine: mine.map((p) => ({
@@ -278,6 +290,8 @@ async function githubPrs() {
     })),
     awaitingDeploy: merged.awaiting,
     lastProductionDeploy: merged.tag,
+    liveReleases: merged.live,
+    newestProductionTag: merged.newest,
   };
 }
 
@@ -598,7 +612,8 @@ async function myArtifacts({ limit = 60 } = {}) {
 
 async function studioConfig() {
   const c = await config();
-  return { name: c.name || "", about: c.about || "", slack: { userId: c.slack?.userId || "", teamId: c.slack?.teamId || "", teamHandle: c.slack?.teamHandle || "" }, deployDashboardUrl: c.deployDashboardUrl || "" };
+  return { name: c.name || "", about: c.about || "", slack: { userId: c.slack?.userId || "", teamId: c.slack?.teamId || "", teamHandle: c.slack?.teamHandle || "" }, deployDashboardUrl: c.deployDashboardUrl || "",
+    location: c.location || null, deploy: c.deploy || null };
 }
 
 const HANDLERS = { my_artifacts: myArtifacts, studio_config: studioConfig, claude_sessions: claudeSessions, github_prs: githubPrs, open_session: openSession, close_session: closeSession, sponge_scan: spongeScan, sponge_wipe: spongeWipe, sponge_status: spongeStatus };
