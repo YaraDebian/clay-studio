@@ -89,6 +89,7 @@ Personal and work settings never go in this repo. The helper reads them from `~/
 | `name`, `about` | The greeting, and a line about you for the studio spirit. |
 | `slack.userId`, `slack.teamId`, `slack.teamHandle` | Your Slack mentions and your team group's pings. |
 | `deployDashboardUrl` | The link on the market calendar. |
+| `deploy` | Optional. A connector tool that reports which release serves traffic in each environment (`server`, `tool`, `service`, `envs`). A merged pull request then stays on the rack until every listed environment runs it. Without it, the newest production tag decides. The tool must take `env`, `service` and `last_hours`, and return rows with `service`, `version` (`release-<env>-<YYYYMMDD>t<HHMMSS>…`) and `status`. |
 | `github.repo`, `github.reviewTeam`, `github.reviewBase` | Your PRs, deploy tags (`production-*`) and your team's review queue. Only PRs that target `reviewBase` (default `main`) show, so stacked PRs stay out. |
 | `sponge.repos`, `sponge.pool`, `sponge.rebuildable` | Which repos the sponge checks for worktrees, and an optional pool of dev slots with `pool-status.sh` and `slot-stop.sh` scripts. |
 
