@@ -417,7 +417,7 @@ async function worktreeSafety(w, used, pool) {
   if (usedBy(used.all, w.path)) return "in use";
   const dirty = await sh("git", ["-C", w.path, "status", "--porcelain"], { timeout: 90_000 });
   if (dirty === null) return "could not read";
-  if (dirty.trim()) return "has changes";
+  if (dirty.trim()) return `has changes (${dirty.trim().split("\n").length} files)`;
   const remote = await sh("git", ["-C", w.path, "branch", "-r", "--contains", "HEAD"]);
   if (!remote || !remote.trim()) return "not pushed";
   return null;
@@ -511,6 +511,10 @@ async function spongeItems(want) {
     if (why === "pool slot" || why === "locked") continue;
     const age = Math.round((Date.now() - ((await stat(w.path).catch(() => null))?.mtimeMs || Date.now())) / DAY);
     if (!why) items.push({ id: `wt:${w.path}`, kind: "worktree", label: `Remove worktree ${w.path.split("/").pop()}`, detail: `${w.branch || "detached"} · all pushed · ${age}d old · branch stays`, path: w.path, repo: w.repo, safe: true });
+    else if (why.startsWith("has changes") || why === "not pushed") {
+      items.push({ id: `wt:${w.path}`, kind: "worktree", force: true, label: `Remove worktree ${w.path.split("/").pop()}`, detail: why === "not pushed" ? `${w.branch || "detached"} · not pushed · ${age}d old · ${w.branch ? "branch and its commits stay" : "no branch, so its commits are lost"}` : `${w.branch || "detached"} · ${why} · ${age}d old · the changes that are not committed are lost for good`, path: w.path, repo: w.repo, safe: false });
+      if (age >= 7) for (const nm of await nodeModules(w.path)) items.push({ id: `nm:${nm}`, kind: "modules", label: `Delete node_modules in ${w.path.split("/").pop()}`, detail: `${nm.replace(w.path, "") || "/node_modules"} · untouched ${age}d · pnpm install brings it back`, path: nm, safe: false });
+    }
     else if (why !== "in use" && age >= 7 && (await nodeModules(w.path)).length) for (const nm of await nodeModules(w.path)) items.push({ id: `nm:${nm}`, kind: "modules", label: `Delete node_modules in ${w.path.split("/").pop()}`, detail: `${nm.replace(w.path, "") || "/node_modules"} · untouched ${age}d · pnpm install brings it back`, path: nm, safe: false });
     else items.push({ id: `skip:${w.path}`, kind: "kept", label: `Keep ${w.path.split("/").pop()}`, detail: why, bytes: null, safe: false, kept: true });
   }
@@ -559,7 +563,7 @@ async function spongeStatus() { return readJob(); }
 
 async function runWipeItem(x) {
     if (x.kind === "memory") { const { pool: pc } = await spongeConfig(); await run(BASH, [join(pc.scripts, "slot-stop.sh"), x.id.slice(5)], { timeout: 120_000, cwd: pc.cwd, ...INFRA_ENV }); }
-    else if (x.kind === "worktree") await run("git", ["-C", x.repo, "worktree", "remove", x.path], { timeout: 180_000 });
+    else if (x.kind === "worktree") await run("git", ["-C", x.repo, "worktree", "remove", ...(x.force ? ["--force"] : []), x.path], { timeout: 600_000 });
     else if (x.kind === "modules") { if (!x.path.endsWith("/node_modules") || !(inside(x.path, CODE) || x.path.startsWith("/private/tmp/"))) throw new Error("unexpected path"); await rm(x.path, { recursive: true, force: true }); }
     else if (x.kind === "records") await run("git", ["-C", x.id.slice(6), "worktree", "prune"], { timeout: 60_000 });
     else if (x.kind === "slotclean") {
