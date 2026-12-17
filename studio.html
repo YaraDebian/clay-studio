@@ -175,6 +175,14 @@ button, input { font: inherit; color: inherit; }
 .book input#skLink { font: 600 13px var(--font-body); }
 .book input::placeholder { color: #A592A8; }
 .book .err { color: var(--rose); font: 700 12px var(--font-body); }
+.breathe { left: 50%; top: 50%; translate: -50% -50%; width: min(360px, calc(100vw - 32px)); padding: 26px 22px 20px; z-index: 35; border-radius: 30px 34px 28px 32px; text-align: center; display: grid; gap: 10px; justify-items: center; }
+.breathe h2 { margin: 0; font: 400 24px/1.1 var(--font-hand); color: var(--rose); }
+.breathe .orb-wrap { position: relative; width: 210px; height: 210px; display: grid; place-items: center; }
+.breathe .ring { position: absolute; inset: 0; }
+.breathe .ring circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+.breathe .orb { width: 96px; height: 96px; border-radius: 47% 53% 50% 50% / 52% 48% 52% 48%; background: radial-gradient(circle at 35% 30%, #FFE3EC, var(--pink) 60%, #E58FAE); box-shadow: inset -6px -8px 14px rgba(160,60,100,.25), 0 6px 0 rgba(185,162,172,.6); }
+.breathe .cue { font: 400 26px/1 var(--font-hand); color: #5B4A63; min-height: 26px; }
+.breathe .count { font: 700 13px var(--font-body); color: var(--ink-soft); min-height: 16px; }
 .scrim { position: fixed; inset: 0; background: rgba(30, 10, 25, .25); z-index: 34; }
 
 .toast { position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top, 0px)); transform: translateX(-50%) translateY(-20px); opacity: 0; z-index: 70;
@@ -253,6 +261,17 @@ button, input { font: inherit; color: inherit; }
   <h2 id="spongeTitle">Sponge</h2>
   <ul id="spongeItems"></ul>
   <div class="foot"><p id="spongeNote"></p><button class="btn" type="button" id="spongeGo" hidden>Wipe</button></div>
+</section>
+<section class="ui breathe paper" id="breathe" role="dialog" aria-labelledby="breatheTitle" hidden>
+  <button class="x-btn" type="button" id="breatheClose" aria-label="Close the tea break">×</button>
+  <h2 id="breatheTitle">Tea break · 30 seconds</h2>
+  <div class="orb-wrap" aria-hidden="true">
+    <svg class="ring" viewBox="0 0 210 210"><circle cx="105" cy="105" r="99" stroke="rgba(185,162,172,.35)"/><circle id="breatheRing" cx="105" cy="105" r="99" stroke="#96D9B9" stroke-dasharray="622" stroke-dashoffset="0" transform="rotate(-90 105 105)"/></svg>
+    <div class="orb" id="breatheOrb"></div>
+  </div>
+  <div class="cue" id="breatheCue" aria-live="polite"></div>
+  <div class="count" id="breatheCount"></div>
+  <button class="btn alt" type="button" id="breatheGo">Again</button>
 </section>
 <section class="ui book paper" id="book" role="dialog" aria-labelledby="bookTitle" hidden>
   <span class="spiral" aria-hidden="true"></span>
@@ -692,7 +711,7 @@ button, input { font: inherit; color: inherit; }
     const wisp = new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 24, .028, 6, false), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .6, depthWrite: false }));
     wisp.position.set((i - 1) * .13, .68, (i % 2) * .05); tea.add(wisp); steam.push(wisp);
   }
-  tea.userData.info = { tea: true, kindLabel: "Hot tea", title: "Take a sip" };
+  tea.userData.info = { tea: true, kindLabel: "Hot tea", title: "Take a 30 s breathing break" };
   anims.push((dt, t) => {
     if (reduced) return false;
     steam.forEach((w, i) => { const ph = ((t * .35 + i / 3) % 1); w.position.y = .66 + ph * .5; w.material.opacity = .55 * Math.sin(ph * Math.PI); w.rotation.y = t * .4 + i; });
@@ -1210,7 +1229,7 @@ button, input { font: inherit; color: inherit; }
     if (info.jar) return openJar();
     if (info.sponge) return openSponge();
     if (info.addNote) return openSticky();
-    if (info.tea) { toast(["a warm sip · take a breath", "mmm, still hot", "slow down, sip, then pinch"][Math.floor(Math.random() * 3)]); return; }
+    if (info.tea) return openBreathe();
     inspect(info, root);
   }
 
@@ -1264,7 +1283,7 @@ button, input { font: inherit; color: inherit; }
       b.addEventListener("focus", () => { const p = new T.Vector3(); root.getWorldPosition(p); p.project(camera); setHover(root, ((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight); });
       b.addEventListener("blur", () => setHover(null)); b.addEventListener("click", () => activate(root)); li.appendChild(b); return li;
     };
-    ul.replaceChildren(...[...picks.notes, ...picks.meetings, ...picks.lumps, ...picks.pieces, notePad, marketCal, bookGroup, jarGlass, pinGroup].map(mk));
+    ul.replaceChildren(...[...picks.notes, ...picks.meetings, ...picks.lumps, ...picks.pieces, notePad, marketCal, bookGroup, jarGlass, tea, pinGroup].map(mk));
   }
 
   // ================= HUD + progress =================
@@ -1458,12 +1477,39 @@ button, input { font: inherit; color: inherit; }
     if (root && !reduced && document.visibilityState === "visible") poof(root, renderAllLocal); else renderAllLocal();
     clearTimeout(toggleDone._re); toggleDone._re = setTimeout(() => summarize(true), 3000);
   });
-  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("sticky").hidden) closeSticky(); else if (!$("book").hidden) closeBook(); else if (!$("jarList").hidden) closeJar(); else if (!$("spongeList").hidden) closeSponge(); else if (current) closeInspect(); });
+  // ---------- tea break: 3 rounds of in 4 s, hold 2 s, out 4 s ----------
+  const BREATH = [["Breathe in", 4, 0, 1], ["Hold", 2, 1, 1], ["Breathe out", 4, 1, 0]], ROUND = 10, BREAK_S = 30;
+  function openBreathe() { $("breathe").hidden = false; $("scrim").hidden = false; $("breatheClose").focus({ preventScroll: true }); startBreathe(); }
+  function closeBreathe() { $("breathe").hidden = true; $("scrim").hidden = true; cancelAnimationFrame(startBreathe._raf); }
+  function startBreathe() {
+    cancelAnimationFrame(startBreathe._raf);
+    const t0 = performance.now(); let lastCue = "";
+    $("breatheGo").hidden = true;
+    const tick = (now) => {
+      const s = (now - t0) / 1000;
+      if (s >= BREAK_S) {
+        $("breatheCue").textContent = "Back to the clay"; $("breatheCount").textContent = "nice, you took 30 seconds for you";
+        $("breatheOrb").style.transform = "scale(1)"; $("breatheRing").style.strokeDashoffset = "622"; $("breatheGo").hidden = false; return;
+      }
+      let r = s % ROUND, i = 0; while (r >= BREATH[i][1]) { r -= BREATH[i][1]; i++; }
+      const [cue, len, from, to] = BREATH[i], p = r / len, ease = (1 - Math.cos(Math.PI * p)) / 2, k = from + (to - from) * ease;
+      if (cue !== lastCue) { $("breatheCue").textContent = cue; lastCue = cue; }
+      $("breatheCount").textContent = `${Math.ceil(len - r)} · round ${Math.floor(s / ROUND) + 1} of 3`;
+      if (!reduced) $("breatheOrb").style.transform = `scale(${1 + k * .8})`;
+      $("breatheRing").style.strokeDashoffset = String(622 * (s / BREAK_S));
+      startBreathe._raf = requestAnimationFrame(tick);
+    };
+    startBreathe._raf = requestAnimationFrame(tick);
+  }
+  $("breatheClose").addEventListener("click", closeBreathe);
+  $("breatheGo").addEventListener("click", startBreathe);
+
+  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("breathe").hidden) closeBreathe(); else if (!$("sticky").hidden) closeSticky(); else if (!$("book").hidden) closeBook(); else if (!$("jarList").hidden) closeJar(); else if (!$("spongeList").hidden) closeSponge(); else if (current) closeInspect(); });
 
   // ---------- sketchbook overlay ----------
   function openBook() { $("book").hidden = false; $("scrim").hidden = false; renderSketchList(); $("skTitle").focus({ preventScroll: true }); }
   function closeBook() { $("book").hidden = true; $("scrim").hidden = true; }
-  $("bookClose").addEventListener("click", closeBook); $("scrim").addEventListener("click", () => { closeBook(); closeJar(); closeSticky(); closeSponge(); });
+  $("bookClose").addEventListener("click", closeBook); $("scrim").addEventListener("click", () => { closeBook(); closeJar(); closeSticky(); closeSponge(); closeBreathe(); });
   const daysAgo = (iso) => { if (!iso) return ""; const d = Math.floor((Date.now() - Date.parse(iso)) / 864e5); return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 30 ? `${d} days ago` : new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
   function renderArtifacts() {
     const gone = S.progress.hiddenArts || {}; const every = S.data.artifacts; const all = every && every.filter((a) => !gone[a.url]);
