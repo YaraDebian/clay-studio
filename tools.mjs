@@ -17,7 +17,7 @@ async function desktopSessions() {
     const dir = join(DESKTOP_SESSIONS, a, b);
     for (const f of await readdir(dir).catch(() => [])) {
       if (!/^local_.*\.json$/.test(f)) continue;
-      try { const d = JSON.parse(await readFile(join(dir, f), "utf8")); if (d.cliSessionId) byCli.set(d.cliSessionId, { id: d.sessionId, title: d.title, archived: !!d.isArchived }); } catch {}
+      try { const d = JSON.parse(await readFile(join(dir, f), "utf8")); if (d.cliSessionId) byCli.set(d.cliSessionId, { id: d.sessionId, title: d.title, archived: !!d.isArchived, working: !!d.turnOpenAt }); } catch {}
     }
   }
   return byCli;
@@ -56,17 +56,8 @@ const TOOLS = [
   },
   {
     name: "open_session",
-    description: "Open one of my Claude Code sessions: in the Claude desktop app (sessionId) or in its cmux tab (cmuxTitle).",
-    inputSchema: { type: "object", properties: {
-      sessionId: { type: "string", description: "Desktop session id, local_<uuid>." },
-      cmuxTitle: { type: "string", description: "Title of the cmux tab that runs the session." },
-      cmuxName: { type: "string", description: "The name the user gave that cmux tab, if any." },
-    } },
-  },
-  {
-    name: "close_session",
-    description: "Close the cmux tab that runs one of my Claude Code sessions.",
-    inputSchema: { type: "object", properties: { cmuxTitle: { type: "string", description: "Title of the cmux tab to close." }, cmuxName: { type: "string", description: "The name the user gave that cmux tab, if any." } } },
+    description: "Open one of my Claude Code sessions in the Claude desktop app.",
+    inputSchema: { type: "object", properties: { sessionId: { type: "string", description: "Desktop session id, local_<uuid>." } }, required: ["sessionId"] },
   },
   {
     name: "github_prs",
@@ -136,7 +127,7 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
     }
   }
   files.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs);
-  const [desk, cmux] = await Promise.all([desktopSessions(), cmuxTabs()]);
+  const desk = await desktopSessions();
 
   const out = [];
   for (const { p, s, id } of files.slice(0, limit * 3)) {
@@ -178,27 +169,23 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
     if (d?.archived) continue;
     const firstUser = lines(head).find((e) => e.type === "user" && textOf(e.message?.content).trim() && !textOf(e.message?.content).startsWith("<"));
     const shown = clip(d?.title || title || aiTitle || textOf(firstUser?.message?.content), 90);
-    const tab = cmux.get(normTitle(title)) || cmux.get(normTitle(aiTitle)) || cmux.get(normTitle(shown)) || null;
     out.push({
       id,
-      title: tab?.name || shown,
-      cmux: tab ? { title: tab.title, name: tab.name, status: tab.status } : null,
+      title: shown,
+      working: !!d?.working,
       project: cwd.replace(homedir(), "~"),
       branch,
       updatedAt: new Date(at).toISOString(),
       lastAsk: clip(lastUser, 280),
       whereItStopped: clip(recap || lastAssistant, 600),
-      yourTurn: tab?.status ? tab.status === "Needs input" : lastType === "assistant" && waiting,
+      yourTurn: !d?.working && lastType === "assistant" && waiting,
       prs: [...prs],
       desktopId: d?.id || null,
       openLink: d?.id ? `claude://claude.ai/epitaxy/${d.id}` : null,
     });
   }
   out.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  // one cmux tab runs one session: older sessions matched to the same tab are its past
-  const tabs = new Set();
-  const live = out.filter((x) => !x.cmux || (!tabs.has(x.cmux.title) && tabs.add(x.cmux.title)));
-  return { sessions: live.slice(0, limit) };
+  return { sessions: out.slice(0, limit) };
 }
 
 function ciSummary(rollup = []) {
@@ -304,62 +291,7 @@ async function githubPrs({ live } = {}) {
   };
 }
 
-const CMUX_DIR = join(homedir(), "Library", "Application Support", "cmux");
-const CMUX_BIN = "/Applications/cmux.app/Contents/Resources/bin/cmux";
-const normTitle = (t) => String(t || "").replace(/^[^\p{L}\p{N}#]+/u, "").trim().toLowerCase();
-
-// cmux saves every tab's title and Claude status; a tab title is the Claude session title behind a status glyph
-async function cmuxTabs() {
-  const byTitle = new Map();
-  try {
-    const d = JSON.parse(await readFile(join(CMUX_DIR, "session-com.cmuxterm.app.json"), "utf8"));
-    for (const w of d.windows || []) (w.tabManager?.workspaces || []).forEach((ws, index) => {
-      const status = (ws.statusEntries || []).find((e) => e.key === "claude_code")?.value || null;
-      const name = ws.customTitle ? String(ws.customTitle).trim() : null;   // the name you gave the tab in cmux
-      const proc = normTitle(ws.processTitle);
-      for (const t of [ws.processTitle, ...(ws.panels || []).map((p) => p.title), ws.customTitle]) {
-        const k = normTitle(t);
-        if (k && !k.startsWith("…") && !byTitle.has(k)) byTitle.set(k, { title: proc || k, name, workspace: index, status });
-      }
-    });
-  } catch {}
-  return byTitle;
-}
-
-async function cmuxWorkspaceRef(...wants) {
-  const ws = wants.map(normTitle).filter(Boolean);
-  const { stdout } = await run(CMUX_BIN, ["list-workspaces"], { timeout: 5_000 });
-  const hits = stdout.split("\n").filter((l) => /workspace:\d+/.test(l) && ws.some((w) => l.toLowerCase().includes(w)));
-  return hits.length === 1 ? hits[0].match(/workspace:\d+/)[0] : null;   // never guess between two tabs
-}
-const cmuxWhy = (e) => (/Access denied/i.test(String(e.stderr || e.message)) ? "access_denied" : /password/i.test(String(e.stderr || e.message)) ? "password_needed" : "cmux did not answer");
-
-async function closeSession({ cmuxTitle, cmuxName } = {}) {
-  const want = normTitle(cmuxTitle) || normTitle(cmuxName);
-  if (!want || want.length > 200) throw new Error("Not a cmux tab title");
-  try {
-    const ref = await cmuxWorkspaceRef(cmuxName, cmuxTitle);
-    if (!ref) return { closed: false, reason: "tab not found" };
-    await run(CMUX_BIN, ["close-workspace", "--workspace", ref], { timeout: 5_000 });
-    return { closed: true };
-  } catch (e) { return { closed: false, reason: cmuxWhy(e) }; }
-}
-
-async function openInCmux(cmuxTitle, cmuxName) {
-  const want = normTitle(cmuxTitle) || normTitle(cmuxName);
-  if (!want || want.length > 200) throw new Error("Not a cmux tab title");
-  let focused = false, reason = "";
-  try {
-    const ref = await cmuxWorkspaceRef(cmuxName, cmuxTitle);
-    if (ref) { await run(CMUX_BIN, ["select-workspace", "--workspace", ref], { timeout: 5_000 }); focused = true; }
-    else reason = "tab not found";
-  } catch (e) { reason = cmuxWhy(e); }
-  await run("/usr/bin/open", ["-a", "cmux"], { timeout: 10_000 });
-  return { opened: "cmux", focused, reason };
-}
-
-async function openSession({ sessionId, cmuxTitle, cmuxName } = {}) {
-  if (cmuxTitle || cmuxName) return openInCmux(cmuxTitle, cmuxName);
+async function openSession({ sessionId } = {}) {
   if (!/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(sessionId))) throw new Error("Not a desktop session id");
   await run("/usr/bin/open", [`claude://claude.ai/epitaxy/${sessionId}`], { timeout: 10_000 });
   return { opened: sessionId };
@@ -381,18 +313,11 @@ const INFRA_ENV = { env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/b
 const sh = async (cmd, args, opts = {}) => { try { return (await run(cmd, args, { timeout: 60_000, maxBuffer: 32 << 20, ...opts })).stdout; } catch { return null; } };
 const inside = (child, parent) => child === parent || child.startsWith(parent + "/");
 
-// people: folders open in cmux or used by a recent Claude session; procs: working folders of running processes
+// people: folders used by a recent Claude session; procs: working folders of running processes
 async function inUsePaths() {
   const paths = new Set(), procs = [];
   const cwds = await sh("/usr/sbin/lsof", ["-d", "cwd", "-Fn"]);
   for (const l of (cwds || "").split("\n")) if (l.startsWith("n/")) procs.push(l.slice(1));
-  try {
-    const d = JSON.parse(await readFile(join(CMUX_DIR, "session-com.cmuxterm.app.json"), "utf8"));
-    for (const w of d.windows || []) for (const ws of w.tabManager?.workspaces || []) {
-      if (ws.currentDirectory) paths.add(ws.currentDirectory);
-      for (const pn of ws.panels || []) if (pn.directory) paths.add(pn.directory);
-    }
-  } catch {}
   for (const a of await readdir(DESKTOP_SESSIONS).catch(() => [])) for (const b of await readdir(join(DESKTOP_SESSIONS, a)).catch(() => [])) for (const f of await readdir(join(DESKTOP_SESSIONS, a, b)).catch(() => [])) {
     if (!/^local_.*\.json$/.test(f)) continue;
     try { const d = JSON.parse(await readFile(join(DESKTOP_SESSIONS, a, b, f), "utf8")); if (!d.isArchived && d.cwd && Date.now() - (d.lastActivityAt || 0) < 3 * DAY) paths.add(d.cwd); } catch {}
@@ -629,6 +554,6 @@ async function studioConfig() {
     location: c.location || null, deploy: c.deploy || null };
 }
 
-const HANDLERS = { my_artifacts: myArtifacts, studio_config: studioConfig, claude_sessions: claudeSessions, github_prs: githubPrs, open_session: openSession, close_session: closeSession, sponge_scan: spongeScan, sponge_wipe: spongeWipe, sponge_status: spongeStatus };
+const HANDLERS = { my_artifacts: myArtifacts, studio_config: studioConfig, claude_sessions: claudeSessions, github_prs: githubPrs, open_session: openSession, sponge_scan: spongeScan, sponge_wipe: spongeWipe, sponge_status: spongeStatus };
 
 export { TOOLS, HANDLERS };

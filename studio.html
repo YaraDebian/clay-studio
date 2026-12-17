@@ -1028,10 +1028,10 @@ button, input { font: inherit; color: inherit; }
       g.position.set(-6.3 + col * 1.85 + (rnd(s.id, 7) - .5) * .3, .03, -.3 + row * 1.7 + (rnd(s.id, 8) - .5) * .3);
       g.rotation.y = (rnd(s.id, 9) - .5) * .7;
       g.userData.baseScale = sc; g.userData.breathe = s.yourTurn && !isDone;
-      g.userData.info = { key, kind: "session", kindLabel: "Claude session", title: s.title || "Untitled session", cmuxTitle: s.cmux?.title || null, cmuxName: s.cmux?.name || null,
-        goLabel: s.cmux ? "Open in cmux" : "Open session", onGo: s.cmux ? () => openSession({ cmuxTitle: s.cmux.title, cmuxName: s.cmux.name || undefined }) : s.desktopId ? () => openSession({ sessionId: s.desktopId }) : null,
-        copy: s.cmux || s.desktopId ? null : { label: "Copy resume command", text: `cd ${s.project || "~"} && claude --resume ${s.id}` },
-        meta: [s.yourTurn ? ["Your turn", "warn"] : s.cmux?.status === "Running" ? ["Claude is working", "ok"] : ["Nothing pending", "soft"], s.cmux ? ["in cmux", "soft"] : null, ...(s.prs || []).slice(0, 3).map((n) => [`#${n}`, "soft"]), s.branch && s.branch !== "main" ? [s.branch] : null, [ago(s.updatedAt)]],
+      g.userData.info = { key, kind: "session", kindLabel: "Claude session", title: s.title || "Untitled session",
+        goLabel: "Open in Claude", onGo: s.desktopId ? () => openSession({ sessionId: s.desktopId }) : null,
+        copy: s.desktopId ? null : { label: "Copy resume command", text: `cd ${s.project || "~"} && claude --resume ${s.id}` },
+        meta: [s.working ? ["Claude is working", "ok"] : s.yourTurn ? ["Your turn", "warn"] : ["Nothing pending", "soft"], s.desktopId ? null : ["in a terminal", "soft"], ...(s.prs || []).slice(0, 3).map((n) => [`#${n}`, "soft"]), s.branch && s.branch !== "main" ? [s.branch] : null, [ago(s.updatedAt)]],
         text: s.whereItStopped ? `Where Claude stopped:\n${s.whereItStopped}` : "", more: s.lastAsk ? `You last asked: ${s.lastAsk}` : "" };
       groups.lumps.add(g); picks.lumps.push(g);
       addTag("lumps", g, (s.title || "Untitled").slice(0, 34), s.yourTurn && !isDone ? "turn" : isDone ? "dim" : "", 1.15);
@@ -1448,26 +1448,17 @@ button, input { font: inherit; color: inherit; }
   }
   $("inEyes").addEventListener("click", async () => { const href = current?.href; if (!href) return; $("inEyes").disabled = true;
     if (await reactSlack(href, "eyes")) $("inEyes").textContent = "👀 Sent"; $("inEyes").disabled = false; });
-  async function closeCmuxTab(cmuxTitle, cmuxName) {
-    if (!S.mcp) return;
-    try {
-      const r = (await S.mcp.callTool(HOST, "close_session", { cmuxTitle: cmuxTitle || undefined, cmuxName: cmuxName || undefined }, { cache: false })).payload || {};
-      if (r.closed) setTimeout(() => toast("done · its cmux tab is closed"), 2300);
-      else setTimeout(() => toast(r.reason === "access_denied" ? "done · cmux would not let me close the tab (Socket Control Mode)" : r.reason === "password_needed" ? "done · cmux needs its socket password set" : `done · cmux tab not closed (${r.reason || "no answer"})`), 2300);
-    } catch (e) { setTimeout(() => toast(e?.code === "cancelled" ? "done · left the cmux tab open" : `done · could not reach cmux (${e?.code || "error"})`), 2300); }
-  }
   async function openSession(args) {
     if (!S.mcp) return toast("open this page in the Claude app to jump to sessions");
     try {
-      const res = await S.mcp.callTool(HOST, "open_session", args, { cache: false }); const r = res.payload || {};
-      if (r.opened === "cmux" && !r.focused) toast(r.reason === "access_denied" ? "cmux is in front · it blocks tab-jumping (Socket Control Mode in cmux Settings)" : "cmux is in front · could not find the exact tab");
-      else toast("opening your session…");
+      await S.mcp.callTool(HOST, "open_session", args, { cache: false });
+      toast("opening your session…");
     } catch (e) { toast(e?.code === "cancelled" ? "okay, not opening it" : `could not open it (${e?.code || "error"})`); }
   }
   $("inDone").addEventListener("click", () => {
     if (!current) return; const k = current.key;
     const root = [...picks.meetings, ...picks.notes, ...picks.lumps, ...picks.pieces].find((r) => r.userData.info.key === k);
-    const cmuxTitle = current.cmuxTitle, cmuxName = current.cmuxName; toggleDone(k, current.kind, root, current.title); syncDoneBtn(); if ((cmuxTitle || cmuxName) && doneToday().has(k)) closeCmuxTab(cmuxTitle, cmuxName); if (current.kind === "slack" && doneToday().has(k)) reactSlack(current.href, "white_check_mark", true).then((ok) => ok && setTimeout(() => toast("✅ left on the Slack message"), 2300)); if (doneToday().has(k)) setTimeout(() => { if (current && current.key === k) closeInspect(); }, 700);
+    toggleDone(k, current.kind, root, current.title); syncDoneBtn(); if (current.kind === "slack" && doneToday().has(k)) reactSlack(current.href, "white_check_mark", true).then((ok) => ok && setTimeout(() => toast("✅ left on the Slack message"), 2300)); if (doneToday().has(k)) setTimeout(() => { if (current && current.key === k) closeInspect(); }, 700);
   });
   $("inDiscard").addEventListener("click", () => {
     if (!current) return; const k = current.key;

@@ -6,7 +6,7 @@
 
 The screenshots in this file use sample data.
 
-Clayday is a Claude artifact (a three.js scene in one HTML page) plus a small local helper that reads your Claude sessions, cmux tabs and GitHub. The light follows the real clock, from dawn to dusk.
+Clayday is a Claude artifact (a three.js scene in one HTML page) plus a small local helper that reads your Claude sessions and GitHub. The light follows the real clock, from dawn to dusk.
 
 ## What is on the table
 
@@ -15,7 +15,7 @@ Clayday is a Claude artifact (a three.js scene in one HTML page) plus a small lo
 | **Corkboard** | Slack messages that need you: mentions, DMs and pings to your team group, as sticky notes. Unread emails from the last 3 days and your own notes go here too. | **Done** adds ✅ to the Slack message. **👀 On it** adds 👀 and keeps the note. **Discard** removes it for good. |
 | **Sticky-note pad** | A pad beside the board. | Click it to pin a note to yourself. |
 | **Work board** | Today's meetings as clay slabs, with a "now" flag. | Click a slab to join the call. |
-| **Cutting mat** | Your Claude sessions as sleepy clay lumps, and your open PRs as unfinished vases. | **Open in cmux** jumps to the tab. **Done** closes the cmux tab. |
+| **Cutting mat** | Your Claude sessions as sleepy clay lumps, and your open PRs as unfinished vases. | **Open in Claude** opens the session in the Claude desktop app. A session that runs only in a terminal gives you its resume command. |
 | **Sketch pad** | Your open PRs with "prototype" in the title, as a list of sketches. | Click a line to open it on GitHub. |
 | **Drying rack** | Merged PRs that wait for the next production deploy, painted. Review requests for your team. | Click a piece to open it on GitHub. |
 | **Market calendar** | The last production deploy and the next one ("market day"). | Links to your deploy dashboard, if you set one. |
@@ -52,7 +52,7 @@ The sponge finds things that are safe to clean up, and shows each with its size:
 - **pnpm**: old store versions that the current pnpm no longer uses, and `pnpm store prune` for packages no project uses.
 - Records of worktrees whose folder is already gone.
 
-Unless you tick it yourself, it never touches unpushed or uncommitted work. It never touches the main checkout, the pool slots themselves, or a folder that is open in cmux, used by a running process or used by a recent Claude session. It checks each item again just before it cleans. The cleanup runs in the background and the panel shows its progress, so big deletions can take minutes.
+Unless you tick it yourself, it never touches unpushed or uncommitted work. It never touches the main checkout, the pool slots themselves, or a folder used by a running process or used by a recent Claude session. It checks each item again just before it cleans. The cleanup runs in the background and the panel shows its progress, so big deletions can take minutes.
 
 Set `sponge.rebuildable` in your config to change which folder names count as rebuildable.
 
@@ -69,14 +69,14 @@ video/        the showcase video (HyperFrames) and its capture rig
 The page gets its data through artifact capabilities:
 
 - **Google Calendar** for meetings, **Slack** for asks and reactions, **Gmail** for unread emails, **Notion** and **Claude Docs** for the sketchbook.
-- **`host:clay-studio`** for your settings (`studio_config`) and local data: Claude sessions (desktop app records and CLI transcripts), cmux tabs (`~/Library/Application Support/cmux`), GitHub through `gh`, and the sponge.
+- **`host:clay-studio`** for your settings (`studio_config`) and local data: Claude sessions (desktop app records and CLI transcripts), GitHub through `gh`, and the sponge.
 - **`db`** to keep your progress, sticky notes and sketchbook. **`sample`** to sort Slack and write the plan card.
 
 ## Before you install
 
 - **macOS only.** The helper uses macOS paths and tools (`lsof`, `open`, the Claude desktop app's folders).
-- You need a recent Node (it is developed on Node 26), the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and the Claude desktop app with Claude Code. cmux is optional.
-- **The helper reads private data on your Mac:** your Claude Code transcripts and session records, your cmux tabs, and GitHub through your `gh` login. It talks to the Claude app over stdio only. It opens no network port and sends nothing anywhere by itself.
+- You need a recent Node (it is developed on Node 26), the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), and the Claude desktop app with Claude Code.
+- **The helper reads private data on your Mac:** your Claude Code transcripts and session records, and GitHub through your `gh` login. It talks to the Claude app over stdio only. It opens no network port and sends nothing anywhere by itself.
 - **The sponge deletes for good.** Nothing goes to the Trash. Read each row before you squeeze. Docker cleanup runs `docker system prune -af`.
 - **The helper loads `tools.mjs` again each time the file changes.** A `git pull` thus changes what runs on your Mac at once. Read the diff before you pull.
 - This is a personal project. It has no tests and no warranty (see [LICENSE](LICENSE)).
