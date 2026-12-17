@@ -139,19 +139,22 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
   const [desk, cmux] = await Promise.all([desktopSessions(), cmuxTabs()]);
 
   const out = [];
-  for (const { p, s, id } of files.slice(0, limit * 2)) {
+  for (const { p, s, id } of files.slice(0, limit * 3)) {
     const { head, tail } = await readSlice(p, s.size);
     const all = [...lines(head), ...lines(tail)];
+    // a session that went on in a new session id is shown once, as the new one
+    if (all.some((e) => e.type === "continued-in" && e.continuedInSessionId)) continue;
     let title = "", aiTitle = "", cwd = "", branch = "", lastUser = "", lastAssistant = "", recap = "";
-    let prs = new Set(), waiting = false, lastType = "";
+    let prs = new Set(), waiting = false, lastType = "", lastAt = 0;
     for (const e of all) {
+      if ((e.type === "user" || e.type === "assistant") && !e.isSidechain && e.timestamp) lastAt = Math.max(lastAt, Date.parse(e.timestamp) || 0);
       if (e.type === "custom-title") title = e.customTitle;
       if (e.type === "ai-title") aiTitle = e.aiTitle;
       if (e.type === "pr-link" && e.prNumber) prs.add(e.prNumber);
       if (e.cwd) cwd = e.cwd;
       if (e.gitBranch) branch = e.gitBranch;
       if (e.isSidechain) continue;
-      if (e.type === "user") {
+      if (e.type === "user" && !e.isMeta) {
         const t = textOf(e.message?.content).trim();
         if (t && !t.startsWith("<")) {
           lastUser = t;
@@ -168,6 +171,9 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
       }
     }
     if (!lastUser && !lastAssistant) continue;
+    // background writes (costs, routing) touch old files, so the file time is not when you last talked
+    const at = lastAt || s.mtimeMs;
+    if (at < since) continue;
     const d = desk.get(id);
     if (d?.archived) continue;
     const firstUser = lines(head).find((e) => e.type === "user" && textOf(e.message?.content).trim() && !textOf(e.message?.content).startsWith("<"));
@@ -179,7 +185,7 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
       cmux: tab ? { title: tab.title, name: tab.name, status: tab.status } : null,
       project: cwd.replace(homedir(), "~"),
       branch,
-      updatedAt: new Date(s.mtimeMs).toISOString(),
+      updatedAt: new Date(at).toISOString(),
       lastAsk: clip(lastUser, 280),
       whereItStopped: clip(recap || lastAssistant, 600),
       yourTurn: tab?.status ? tab.status === "Needs input" : lastType === "assistant" && waiting,
@@ -187,9 +193,12 @@ async function claudeSessions({ days = 5, limit = 12 } = {}) {
       desktopId: d?.id || null,
       openLink: d?.id ? `claude://claude.ai/epitaxy/${d.id}` : null,
     });
-    if (out.length >= limit) break;
   }
-  return { sessions: out };
+  out.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  // one cmux tab runs one session: older sessions matched to the same tab are its past
+  const tabs = new Set();
+  const live = out.filter((x) => !x.cmux || (!tabs.has(x.cmux.title) && tabs.add(x.cmux.title)));
+  return { sessions: live.slice(0, limit) };
 }
 
 function ciSummary(rollup = []) {
